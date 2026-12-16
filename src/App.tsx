@@ -17,14 +17,15 @@ import {
 type Direction = "UP" | "DOWN" | "LEFT" | "RIGHT";
 type Position = { x: number; y: number };
 type Difficulty = "easy" | "medium" | "hard";
-type GameState = "menu" | "playing" | "paused" | "gameover";
+type GameState = "menu" | "playing" | "paused" | "gameover" | "win";
 
 // Constants
 const GRID_SIZE = 20;
+const MAX_POTATOES = 100;
 const DIFFICULTY_SPEEDS: Record<Difficulty, number> = {
-  easy: 150,
-  medium: 100,
-  hard: 60,
+  easy: 160,
+  medium: 110,
+  hard: 70,
 };
 
 const DIFFICULTY_LABELS: Record<Difficulty, string> = {
@@ -59,7 +60,7 @@ function getHighScore(): number {
   }
 }
 
-function setHighScore(score: number) {
+function setHighScoreStorage(score: number) {
   try {
     localStorage.setItem("snake-high-score", score.toString());
   } catch {
@@ -75,6 +76,7 @@ export default function App() {
   const [food, setFood] = useState<Position>({ x: 15, y: 10 });
   const [direction, setDirection] = useState<Direction>("RIGHT");
   const [score, setScore] = useState(0);
+  const [potatoesCollected, setPotatoesCollected] = useState(0);
   const [highScore, setHighScoreState] = useState(getHighScore());
   const [showSettings, setShowSettings] = useState(false);
   const [isNewHighScore, setIsNewHighScore] = useState(false);
@@ -84,6 +86,7 @@ export default function App() {
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const lastDirectionChangeRef = useRef<number>(0);
+  const animFrameRef = useRef<number>(0);
 
   // Keep directionRef in sync
   useEffect(() => {
@@ -102,6 +105,7 @@ export default function App() {
     setDirection("RIGHT");
     directionRef.current = "RIGHT";
     setScore(0);
+    setPotatoesCollected(0);
     setIsNewHighScore(false);
   }, []);
 
@@ -113,7 +117,9 @@ export default function App() {
 
   // Toggle pause
   const togglePause = useCallback(() => {
-    setGameState((prev) => (prev === "playing" ? "paused" : prev === "paused" ? "playing" : prev));
+    setGameState((prev) =>
+      prev === "playing" ? "paused" : prev === "paused" ? "playing" : prev
+    );
   }, []);
 
   // Restart game
@@ -123,11 +129,21 @@ export default function App() {
   }, [initGame]);
 
   // Game over
-  const gameOver = useCallback(() => {
+  const handleGameOver = useCallback(() => {
     setGameState("gameover");
     if (score > highScore) {
       setHighScoreState(score);
-      setHighScore(score);
+      setHighScoreStorage(score);
+      setIsNewHighScore(true);
+    }
+  }, [score, highScore]);
+
+  // Win!
+  const handleWin = useCallback(() => {
+    setGameState("win");
+    if (score > highScore) {
+      setHighScoreState(score);
+      setHighScoreStorage(score);
       setIsNewHighScore(true);
     }
   }, [score, highScore]);
@@ -154,14 +170,23 @@ export default function App() {
       }
 
       // Check wall collision
-      if (head.x < 0 || head.x >= GRID_SIZE || head.y < 0 || head.y >= GRID_SIZE) {
-        gameOver();
+      if (
+        head.x < 0 ||
+        head.x >= GRID_SIZE ||
+        head.y < 0 ||
+        head.y >= GRID_SIZE
+      ) {
+        handleGameOver();
         return prevSnake;
       }
 
       // Check self collision
-      if (prevSnake.some((segment) => segment.x === head.x && segment.y === head.y)) {
-        gameOver();
+      if (
+        prevSnake.some(
+          (segment) => segment.x === head.x && segment.y === head.y
+        )
+      ) {
+        handleGameOver();
         return prevSnake;
       }
 
@@ -169,7 +194,16 @@ export default function App() {
 
       // Check food collision
       if (head.x === food.x && head.y === food.y) {
-        setScore((prev) => prev + (difficulty === "hard" ? 3 : difficulty === "medium" ? 2 : 1));
+        const points = difficulty === "hard" ? 3 : difficulty === "medium" ? 2 : 1;
+        setScore((prev) => prev + points);
+        setPotatoesCollected((prev) => {
+          const newCount = prev + 1;
+          if (newCount >= MAX_POTATOES) {
+            // Will trigger win on next render
+            setTimeout(() => handleWin(), 0);
+          }
+          return newCount;
+        });
         setFood(getRandomPosition(GRID_SIZE, newSnake));
       } else {
         newSnake.pop();
@@ -177,12 +211,15 @@ export default function App() {
 
       return newSnake;
     });
-  }, [food, difficulty, gameOver]);
+  }, [food, difficulty, handleGameOver, handleWin]);
 
   // Game loop
   useEffect(() => {
     if (gameState === "playing") {
-      gameLoopRef.current = window.setInterval(moveSnake, DIFFICULTY_SPEEDS[difficulty]);
+      gameLoopRef.current = window.setInterval(
+        moveSnake,
+        DIFFICULTY_SPEEDS[difficulty]
+      );
     } else {
       if (gameLoopRef.current) {
         clearInterval(gameLoopRef.current);
@@ -208,7 +245,10 @@ export default function App() {
         return;
       }
 
-      if (gameState === "gameover" && (e.key === "Enter" || e.key === " ")) {
+      if (
+        gameState === "gameover" &&
+        (e.key === "Enter" || e.key === " ")
+      ) {
         restartGame();
         return;
       }
@@ -275,17 +315,19 @@ export default function App() {
       const dy = touch.clientY - touchStartRef.current.y;
       const minSwipeDistance = 30;
 
-      if (Math.abs(dx) < minSwipeDistance && Math.abs(dy) < minSwipeDistance) return;
+      if (
+        Math.abs(dx) < minSwipeDistance &&
+        Math.abs(dy) < minSwipeDistance
+      )
+        return;
 
       const currentDir = directionRef.current;
       let newDir: Direction | null = null;
 
       if (Math.abs(dx) > Math.abs(dy)) {
-        // Horizontal swipe
         if (dx > 0 && currentDir !== "LEFT") newDir = "RIGHT";
         else if (dx < 0 && currentDir !== "RIGHT") newDir = "LEFT";
       } else {
-        // Vertical swipe
         if (dy > 0 && currentDir !== "UP") newDir = "DOWN";
         else if (dy < 0 && currentDir !== "DOWN") newDir = "UP";
       }
@@ -328,13 +370,17 @@ export default function App() {
     if (!ctx) return;
 
     const cellSize = canvas.width / GRID_SIZE;
+    animFrameRef.current++;
 
-    // Clear canvas
-    ctx.fillStyle = "#0f172a";
+    // Clear canvas - earthy ground
+    const bgGradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    bgGradient.addColorStop(0, "#2d1b0e");
+    bgGradient.addColorStop(1, "#1a0f06");
+    ctx.fillStyle = bgGradient;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Draw grid
-    ctx.strokeStyle = "rgba(51, 65, 85, 0.3)";
+    // Draw subtle grid (dirt texture)
+    ctx.strokeStyle = "rgba(139, 90, 43, 0.15)";
     ctx.lineWidth = 0.5;
     for (let i = 0; i <= GRID_SIZE; i++) {
       ctx.beginPath();
@@ -347,52 +393,75 @@ export default function App() {
       ctx.stroke();
     }
 
-    // Draw snake
+    // Draw some dirt spots for texture
+    ctx.fillStyle = "rgba(101, 67, 33, 0.2)";
+    for (let i = 0; i < 30; i++) {
+      const sx = ((i * 137) % canvas.width);
+      const sy = ((i * 251) % canvas.height);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2 + (i % 3), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Draw snake body (crawling person segments)
     snake.forEach((segment, index) => {
       const x = segment.x * cellSize;
       const y = segment.y * cellSize;
       const padding = 1;
 
       if (index === 0) {
-        // Head
-        const gradient = ctx.createRadialGradient(
-          x + cellSize / 2,
-          y + cellSize / 2,
-          0,
-          x + cellSize / 2,
-          y + cellSize / 2,
-          cellSize / 2
+        // HEAD - person's head with face
+        const cx = x + cellSize / 2;
+        const cy = y + cellSize / 2;
+        const headRadius = cellSize * 0.4;
+
+        // Head (skin color)
+        const headGradient = ctx.createRadialGradient(
+          cx - 2, cy - 2, 0, cx, cy, headRadius
         );
-        gradient.addColorStop(0, "#4ade80");
-        gradient.addColorStop(1, "#16a34a");
-        ctx.fillStyle = gradient;
+        headGradient.addColorStop(0, "#fdd9b5");
+        headGradient.addColorStop(1, "#d4a574");
+        ctx.fillStyle = headGradient;
         ctx.beginPath();
-        ctx.roundRect(x + padding, y + padding, cellSize - padding * 2, cellSize - padding * 2, 4);
+        ctx.arc(cx, cy, headRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Hair
+        ctx.fillStyle = "#4a2c17";
+        ctx.beginPath();
+        if (direction === "UP") {
+          ctx.arc(cx, cy - headRadius * 0.2, headRadius * 0.9, Math.PI, 0);
+        } else if (direction === "DOWN") {
+          ctx.arc(cx, cy + headRadius * 0.2, headRadius * 0.9, 0, Math.PI);
+        } else if (direction === "LEFT") {
+          ctx.arc(cx - headRadius * 0.2, cy, headRadius * 0.9, -Math.PI / 2, Math.PI / 2);
+        } else {
+          ctx.arc(cx + headRadius * 0.2, cy, headRadius * 0.9, Math.PI / 2, -Math.PI / 2);
+        }
         ctx.fill();
 
         // Eyes
         ctx.fillStyle = "#fff";
-        const eyeSize = cellSize * 0.15;
-        const eyeOffset = cellSize * 0.25;
-
-        let eye1x = x + cellSize / 2 - eyeOffset;
-        let eye1y = y + cellSize / 2 - eyeOffset;
-        let eye2x = x + cellSize / 2 + eyeOffset;
-        let eye2y = y + cellSize / 2 - eyeOffset;
+        const eyeSize = cellSize * 0.1;
+        const eyeOffset = cellSize * 0.15;
+        let eye1x = cx - eyeOffset;
+        let eye1y = cy - eyeOffset * 0.3;
+        let eye2x = cx + eyeOffset;
+        let eye2y = cy - eyeOffset * 0.3;
 
         if (direction === "DOWN") {
-          eye1y = y + cellSize / 2 + eyeOffset;
-          eye2y = y + cellSize / 2 + eyeOffset;
+          eye1y = cy + eyeOffset * 0.3;
+          eye2y = cy + eyeOffset * 0.3;
         } else if (direction === "LEFT") {
-          eye1x = x + cellSize / 2 - eyeOffset;
-          eye1y = y + cellSize / 2 - eyeOffset;
-          eye2x = x + cellSize / 2 - eyeOffset;
-          eye2y = y + cellSize / 2 + eyeOffset;
+          eye1x = cx - eyeOffset * 0.3;
+          eye1y = cy - eyeOffset;
+          eye2x = cx - eyeOffset * 0.3;
+          eye2y = cy + eyeOffset;
         } else if (direction === "RIGHT") {
-          eye1x = x + cellSize / 2 + eyeOffset;
-          eye1y = y + cellSize / 2 - eyeOffset;
-          eye2x = x + cellSize / 2 + eyeOffset;
-          eye2y = y + cellSize / 2 + eyeOffset;
+          eye1x = cx + eyeOffset * 0.3;
+          eye1y = cy - eyeOffset;
+          eye2x = cx + eyeOffset * 0.3;
+          eye2y = cy + eyeOffset;
         }
 
         ctx.beginPath();
@@ -401,53 +470,218 @@ export default function App() {
         ctx.beginPath();
         ctx.arc(eye2x, eye2y, eyeSize, 0, Math.PI * 2);
         ctx.fill();
-      } else {
-        // Body
-        const alpha = 1 - (index / snake.length) * 0.4;
-        ctx.fillStyle = `rgba(34, 197, 94, ${alpha})`;
+
+        // Pupils
+        ctx.fillStyle = "#2c1810";
         ctx.beginPath();
-        ctx.roundRect(x + padding + 1, y + padding + 1, cellSize - (padding + 1) * 2, cellSize - (padding + 1) * 2, 3);
+        ctx.arc(eye1x, eye1y, eyeSize * 0.5, 0, Math.PI * 2);
         ctx.fill();
+        ctx.beginPath();
+        ctx.arc(eye2x, eye2y, eyeSize * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+
+      } else {
+        // BODY segments - alternating red shirt and green pants
+        const isShirt = index <= Math.ceil(snake.length * 0.5);
+        const cx = x + cellSize / 2;
+        const cy = y + cellSize / 2;
+        const segSize = cellSize * 0.38;
+
+        if (isShirt) {
+          // Red shirt
+          const alpha = 1 - (index / snake.length) * 0.3;
+          const shirtGradient = ctx.createRadialGradient(
+            cx - 2, cy - 2, 0, cx, cy, segSize
+          );
+          shirtGradient.addColorStop(0, `rgba(239, 68, 68, ${alpha})`);
+          shirtGradient.addColorStop(1, `rgba(185, 28, 28, ${alpha})`);
+          ctx.fillStyle = shirtGradient;
+        } else {
+          // Green pants
+          const alpha = 1 - (index / snake.length) * 0.3;
+          const pantsGradient = ctx.createRadialGradient(
+            cx - 2, cy - 2, 0, cx, cy, segSize
+          );
+          pantsGradient.addColorStop(0, `rgba(34, 197, 94, ${alpha})`);
+          pantsGradient.addColorStop(1, `rgba(21, 128, 61, ${alpha})`);
+          ctx.fillStyle = pantsGradient;
+        }
+
+        // Draw body segment as rounded shape
+        ctx.beginPath();
+        ctx.roundRect(
+          x + padding + 2,
+          y + padding + 2,
+          cellSize - (padding + 2) * 2,
+          cellSize - (padding + 2) * 2,
+          cellSize * 0.25
+        );
+        ctx.fill();
+
+        // Add small detail lines for clothing
+        if (isShirt && index === 1) {
+          // Collar detail
+          ctx.strokeStyle = "rgba(153, 27, 27, 0.5)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(cx - segSize * 0.3, cy);
+          ctx.lineTo(cx + segSize * 0.3, cy);
+          ctx.stroke();
+        }
       }
     });
 
-    // Draw food
-    const foodX = food.x * cellSize + cellSize / 2;
-    const foodY = food.y * cellSize + cellSize / 2;
-    const foodRadius = cellSize * 0.35;
+    // Draw potato (food)
+    const potatoX = food.x * cellSize + cellSize / 2;
+    const potatoY = food.y * cellSize + cellSize / 2;
+    const potatoRadiusX = cellSize * 0.38;
+    const potatoRadiusY = cellSize * 0.3;
 
-    // Food glow
-    const glowGradient = ctx.createRadialGradient(foodX, foodY, 0, foodX, foodY, cellSize * 0.6);
-    glowGradient.addColorStop(0, "rgba(239, 68, 68, 0.3)");
-    glowGradient.addColorStop(1, "rgba(239, 68, 68, 0)");
-    ctx.fillStyle = glowGradient;
+    // Potato shadow
+    ctx.fillStyle = "rgba(0, 0, 0, 0.3)";
     ctx.beginPath();
-    ctx.arc(foodX, foodY, cellSize * 0.6, 0, Math.PI * 2);
+    ctx.ellipse(potatoX + 1, potatoY + 2, potatoRadiusX, potatoRadiusY, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Food body
-    const foodGradient = ctx.createRadialGradient(foodX - 2, foodY - 2, 0, foodX, foodY, foodRadius);
-    foodGradient.addColorStop(0, "#fca5a5");
-    foodGradient.addColorStop(0.5, "#ef4444");
-    foodGradient.addColorStop(1, "#b91c1c");
-    ctx.fillStyle = foodGradient;
+    // Potato body
+    const potatoGradient = ctx.createRadialGradient(
+      potatoX - 3, potatoY - 3, 0, potatoX, potatoY, potatoRadiusX
+    );
+    potatoGradient.addColorStop(0, "#d4a556");
+    potatoGradient.addColorStop(0.4, "#b8860b");
+    potatoGradient.addColorStop(1, "#8b6914");
+    ctx.fillStyle = potatoGradient;
     ctx.beginPath();
-    ctx.arc(foodX, foodY, foodRadius, 0, Math.PI * 2);
+    ctx.ellipse(potatoX, potatoY, potatoRadiusX, potatoRadiusY, 0.2, 0, Math.PI * 2);
     ctx.fill();
 
-    // Food shine
-    ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
+    // Potato spots (eyes)
+    ctx.fillStyle = "rgba(80, 50, 10, 0.6)";
+    const spots = [
+      { dx: -4, dy: -2, r: 1.5 },
+      { dx: 5, dy: 3, r: 1.2 },
+      { dx: -2, dy: 5, r: 1 },
+      { dx: 7, dy: -3, r: 1.3 },
+    ];
+    spots.forEach((spot) => {
+      ctx.beginPath();
+      ctx.arc(potatoX + spot.dx, potatoY + spot.dy, spot.r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Potato shine
+    ctx.fillStyle = "rgba(255, 255, 200, 0.3)";
     ctx.beginPath();
-    ctx.arc(foodX - foodRadius * 0.3, foodY - foodRadius * 0.3, foodRadius * 0.25, 0, Math.PI * 2);
+    ctx.ellipse(
+      potatoX - potatoRadiusX * 0.3,
+      potatoY - potatoRadiusY * 0.3,
+      potatoRadiusX * 0.2,
+      potatoRadiusY * 0.15,
+      -0.5,
+      0,
+      Math.PI * 2
+    );
     ctx.fill();
-  }, [snake, food, direction]);
+
+    // Draw sack/bag in corner showing progress
+    drawSack(ctx, canvas.width, cellSize);
+
+  }, [snake, food, direction, potatoesCollected]);
+
+  // Draw sack function
+  const drawSack = (
+    ctx: CanvasRenderingContext2D,
+    canvasWidth: number,
+    cellSize: number
+  ) => {
+    const sackX = canvasWidth - cellSize * 2.5;
+    const sackY = cellSize * 0.5;
+    const sackWidth = cellSize * 2;
+    const sackHeight = cellSize * 2.2;
+    const fillRatio = potatoesCollected / MAX_POTATOES;
+
+    // Sack body
+    ctx.fillStyle = "rgba(139, 90, 43, 0.8)";
+    ctx.beginPath();
+    ctx.moveTo(sackX, sackY + sackHeight * 0.2);
+    ctx.quadraticCurveTo(sackX - sackWidth * 0.1, sackY + sackHeight, sackX + sackWidth * 0.5, sackY + sackHeight);
+    ctx.quadraticCurveTo(sackX + sackWidth * 1.1, sackY + sackHeight, sackX + sackWidth, sackY + sackHeight * 0.2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Sack top (neck)
+    ctx.fillStyle = "rgba(120, 78, 37, 0.9)";
+    ctx.beginPath();
+    ctx.moveTo(sackX + sackWidth * 0.2, sackY + sackHeight * 0.2);
+    ctx.quadraticCurveTo(sackX + sackWidth * 0.5, sackY - sackHeight * 0.05, sackX + sackWidth * 0.8, sackY + sackHeight * 0.2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Sack tie
+    ctx.strokeStyle = "#8b4513";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(sackX + sackWidth * 0.3, sackY + sackHeight * 0.15);
+    ctx.lineTo(sackX + sackWidth * 0.7, sackY + sackHeight * 0.15);
+    ctx.stroke();
+
+    // Fill level (potatoes inside)
+    if (fillRatio > 0) {
+      const fillHeight = sackHeight * 0.7 * fillRatio;
+      const fillY = sackY + sackHeight - fillHeight;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(sackX, sackY + sackHeight * 0.2);
+      ctx.quadraticCurveTo(sackX - sackWidth * 0.1, sackY + sackHeight, sackX + sackWidth * 0.5, sackY + sackHeight);
+      ctx.quadraticCurveTo(sackX + sackWidth * 1.1, sackY + sackHeight, sackX + sackWidth, sackY + sackHeight * 0.2);
+      ctx.closePath();
+      ctx.clip();
+
+      // Fill with potato color
+      const fillGradient = ctx.createLinearGradient(sackX, fillY, sackX, sackY + sackHeight);
+      fillGradient.addColorStop(0, "#d4a556");
+      fillGradient.addColorStop(1, "#8b6914");
+      ctx.fillStyle = fillGradient;
+      ctx.fillRect(sackX - 5, fillY, sackWidth + 10, fillHeight + 5);
+
+      // Mini potatoes on top of fill
+      if (fillRatio > 0.1) {
+        ctx.fillStyle = "#b8860b";
+        for (let i = 0; i < Math.min(5, Math.ceil(fillRatio * 5)); i++) {
+          const px = sackX + sackWidth * 0.2 + (i * sackWidth * 0.15);
+          const py = fillY + 3;
+          ctx.beginPath();
+          ctx.ellipse(px, py, 3, 2.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      ctx.restore();
+    }
+
+    // Counter text
+    ctx.fillStyle = "#fff";
+    ctx.font = `bold ${cellSize * 0.4}px Arial`;
+    ctx.textAlign = "center";
+    ctx.fillText(`${potatoesCollected}/${MAX_POTATOES}`, sackX + sackWidth / 2, sackY + sackHeight + cellSize * 0.5);
+
+    // Label
+    ctx.fillStyle = "rgba(255, 255, 255, 0.6)";
+    ctx.font = `${cellSize * 0.25}px Arial`;
+    ctx.fillText("Мешок", sackX + sackWidth / 2, sackY + sackHeight + cellSize * 0.85);
+  };
 
   // Responsive canvas size
   const [canvasSize, setCanvasSize] = useState(400);
 
   useEffect(() => {
     const updateSize = () => {
-      const maxSize = Math.min(window.innerWidth - 32, window.innerHeight - 280, 500);
+      const maxSize = Math.min(
+        window.innerWidth - 32,
+        window.innerHeight - 300,
+        500
+      );
       setCanvasSize(Math.max(280, maxSize));
     };
 
@@ -457,16 +691,17 @@ export default function App() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 flex flex-col items-center justify-center p-4 overflow-hidden">
+    <div className="min-h-screen bg-gradient-to-br from-amber-950 via-stone-900 to-amber-950 flex flex-col items-center justify-center p-4 overflow-hidden">
       {/* Header */}
       <motion.div
         initial={{ y: -20, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
-        className="text-center mb-4"
+        className="text-center mb-3"
       >
-        <h1 className="text-3xl md:text-4xl font-bold bg-gradient-to-r from-green-400 to-emerald-300 bg-clip-text text-transparent">
-          🐍 Змейка
+        <h1 className="text-3xl md:text-4xl font-bold bg-gradient-to-r from-yellow-300 to-amber-400 bg-clip-text text-transparent">
+          🥔 Картофелеман
         </h1>
+        <p className="text-amber-200/60 text-sm mt-1">Собери 100 картофелин!</p>
       </motion.div>
 
       {/* Score Panel */}
@@ -474,20 +709,29 @@ export default function App() {
         initial={{ y: -10, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
         transition={{ delay: 0.1 }}
-        className="flex items-center gap-4 md:gap-8 mb-4"
+        className="flex items-center gap-3 md:gap-6 mb-3"
       >
-        <div className="flex items-center gap-2 bg-slate-800/80 backdrop-blur-sm rounded-xl px-4 py-2 border border-slate-700/50">
+        <div className="flex items-center gap-2 bg-stone-800/80 backdrop-blur-sm rounded-xl px-3 py-2 border border-amber-800/30">
           <Zap className="w-5 h-5 text-yellow-400" />
           <div>
-            <div className="text-xs text-slate-400">Счёт</div>
-            <div className="text-xl font-bold text-white">{score}</div>
+            <div className="text-xs text-stone-400">Счёт</div>
+            <div className="text-lg font-bold text-white">{score}</div>
           </div>
         </div>
-        <div className="flex items-center gap-2 bg-slate-800/80 backdrop-blur-sm rounded-xl px-4 py-2 border border-slate-700/50">
+        <div className="flex items-center gap-2 bg-stone-800/80 backdrop-blur-sm rounded-xl px-3 py-2 border border-amber-800/30">
+          <span className="text-lg">🥔</span>
+          <div>
+            <div className="text-xs text-stone-400">Картошка</div>
+            <div className="text-lg font-bold text-amber-300">
+              {potatoesCollected}/{MAX_POTATOES}
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 bg-stone-800/80 backdrop-blur-sm rounded-xl px-3 py-2 border border-amber-800/30">
           <Trophy className="w-5 h-5 text-amber-400" />
           <div>
-            <div className="text-xs text-slate-400">Рекорд</div>
-            <div className="text-xl font-bold text-amber-300">{highScore}</div>
+            <div className="text-xs text-stone-400">Рекорд</div>
+            <div className="text-lg font-bold text-amber-300">{highScore}</div>
           </div>
         </div>
       </motion.div>
@@ -501,13 +745,27 @@ export default function App() {
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
       >
-        <div className={`rounded-2xl overflow-hidden border-2 border-slate-600/50 shadow-2xl ${gameState === "gameover" ? "animate-shake" : ""} ${gameState === "playing" ? "animate-pulse-glow" : ""}`}>
+        <div
+          className={`rounded-2xl overflow-hidden border-2 border-amber-700/40 shadow-2xl shadow-amber-900/20 ${
+            gameState === "gameover" ? "animate-shake" : ""
+          }`}
+        >
           <canvas
             ref={canvasRef}
             width={canvasSize}
             height={canvasSize}
             className="block"
             style={{ width: canvasSize, height: canvasSize }}
+          />
+        </div>
+
+        {/* Progress bar */}
+        <div className="mt-2 w-full bg-stone-800/80 rounded-full h-3 border border-amber-800/30 overflow-hidden">
+          <motion.div
+            className="h-full bg-gradient-to-r from-amber-500 to-yellow-400 rounded-full"
+            initial={{ width: 0 }}
+            animate={{ width: `${(potatoesCollected / MAX_POTATOES) * 100}%` }}
+            transition={{ duration: 0.3 }}
           />
         </div>
 
@@ -518,15 +776,19 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="absolute inset-0 flex items-center justify-center bg-slate-900/80 backdrop-blur-sm rounded-2xl"
+              className="absolute inset-0 flex items-center justify-center bg-stone-900/85 backdrop-blur-sm rounded-2xl"
             >
               <div className="text-center p-6 animate-fadeIn">
-                <div className="text-5xl mb-4">🐍</div>
-                <h2 className="text-2xl font-bold text-white mb-2">Змейка</h2>
-                <p className="text-slate-400 text-sm mb-6">Выберите сложность и начните игру</p>
+                <div className="text-5xl mb-3">🥔🧑</div>
+                <h2 className="text-2xl font-bold text-white mb-1">
+                  Картофелеман
+                </h2>
+                <p className="text-amber-200/70 text-sm mb-5">
+                  Помоги собрать 100 картофелин в мешок!
+                </p>
 
                 {/* Difficulty Selection */}
-                <div className="flex gap-2 mb-6 justify-center">
+                <div className="flex gap-2 mb-5 justify-center">
                   {(["easy", "medium", "hard"] as Difficulty[]).map((diff) => (
                     <button
                       key={diff}
@@ -534,7 +796,7 @@ export default function App() {
                       className={`px-4 py-2 rounded-lg font-medium text-sm transition-all ${
                         difficulty === diff
                           ? `bg-gradient-to-r ${DIFFICULTY_COLORS[diff]} text-white shadow-lg scale-105`
-                          : "bg-slate-700/50 text-slate-300 hover:bg-slate-600/50"
+                          : "bg-stone-700/50 text-stone-300 hover:bg-stone-600/50"
                       }`}
                     >
                       {DIFFICULTY_LABELS[diff]}
@@ -544,13 +806,13 @@ export default function App() {
 
                 <button
                   onClick={startGame}
-                  className="px-8 py-3 bg-gradient-to-r from-green-500 to-emerald-600 text-white font-bold rounded-xl shadow-lg hover:shadow-green-500/30 hover:scale-105 transition-all active:scale-95"
+                  className="px-8 py-3 bg-gradient-to-r from-amber-500 to-yellow-600 text-white font-bold rounded-xl shadow-lg hover:shadow-amber-500/30 hover:scale-105 transition-all active:scale-95"
                 >
                   <Play className="w-5 h-5 inline-block mr-2" />
-                  Начать игру
+                  Начать сбор!
                 </button>
 
-                <p className="text-slate-500 text-xs mt-4">
+                <p className="text-stone-500 text-xs mt-4">
                   WASD / Стрелки / Свайп
                 </p>
               </div>
@@ -565,14 +827,17 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="absolute inset-0 flex items-center justify-center bg-slate-900/70 backdrop-blur-sm rounded-2xl"
+              className="absolute inset-0 flex items-center justify-center bg-stone-900/70 backdrop-blur-sm rounded-2xl"
             >
               <div className="text-center animate-fadeIn">
                 <Pause className="w-16 h-16 text-white/80 mx-auto mb-4" />
-                <h2 className="text-2xl font-bold text-white mb-4">Пауза</h2>
+                <h2 className="text-2xl font-bold text-white mb-2">Пауза</h2>
+                <p className="text-stone-400 text-sm mb-4">
+                  Собрано: {potatoesCollected}/{MAX_POTATOES} 🥔
+                </p>
                 <button
                   onClick={togglePause}
-                  className="px-6 py-3 bg-gradient-to-r from-blue-500 to-cyan-500 text-white font-bold rounded-xl shadow-lg hover:scale-105 transition-all active:scale-95"
+                  className="px-6 py-3 bg-gradient-to-r from-amber-500 to-yellow-600 text-white font-bold rounded-xl shadow-lg hover:scale-105 transition-all active:scale-95"
                 >
                   <Play className="w-5 h-5 inline-block mr-2" />
                   Продолжить
@@ -589,15 +854,25 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="absolute inset-0 flex items-center justify-center bg-slate-900/80 backdrop-blur-sm rounded-2xl"
+              className="absolute inset-0 flex items-center justify-center bg-stone-900/85 backdrop-blur-sm rounded-2xl"
             >
               <div className="text-center p-6 animate-slideUp">
-                <div className="text-4xl mb-2">{isNewHighScore ? "🏆" : "💀"}</div>
+                <div className="text-4xl mb-2">💀🥔</div>
                 <h2 className="text-2xl font-bold text-white mb-1">
-                  {isNewHighScore ? "Новый рекорд!" : "Игра окончена"}
+                  Упал и раздавил картошку!
                 </h2>
-                <p className="text-3xl font-bold text-green-400 mb-1">{score}</p>
-                <p className="text-slate-400 text-sm mb-6">очков</p>
+                <p className="text-amber-300 text-lg mb-1">
+                  Собрал: {potatoesCollected} 🥔
+                </p>
+                <p className="text-stone-400 text-sm mb-1">Очки: {score}</p>
+                {isNewHighScore && (
+                  <p className="text-yellow-400 text-sm font-bold mb-2">
+                    🏆 Новый рекорд!
+                  </p>
+                )}
+                <p className="text-stone-500 text-xs mb-4">
+                  До мешка: {MAX_POTATOES - potatoesCollected} шт.
+                </p>
 
                 {/* Difficulty Selection */}
                 <div className="flex gap-2 mb-4 justify-center">
@@ -608,7 +883,7 @@ export default function App() {
                       className={`px-3 py-1.5 rounded-lg font-medium text-xs transition-all ${
                         difficulty === diff
                           ? `bg-gradient-to-r ${DIFFICULTY_COLORS[diff]} text-white shadow-lg`
-                          : "bg-slate-700/50 text-slate-300 hover:bg-slate-600/50"
+                          : "bg-stone-700/50 text-stone-300 hover:bg-stone-600/50"
                       }`}
                     >
                       {DIFFICULTY_LABELS[diff]}
@@ -618,7 +893,45 @@ export default function App() {
 
                 <button
                   onClick={restartGame}
-                  className="px-6 py-3 bg-gradient-to-r from-green-500 to-emerald-600 text-white font-bold rounded-xl shadow-lg hover:scale-105 transition-all active:scale-95"
+                  className="px-6 py-3 bg-gradient-to-r from-amber-500 to-yellow-600 text-white font-bold rounded-xl shadow-lg hover:scale-105 transition-all active:scale-95"
+                >
+                  <RotateCcw className="w-5 h-5 inline-block mr-2" />
+                  Попробовать снова
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Win Overlay */}
+        <AnimatePresence>
+          {gameState === "win" && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 flex items-center justify-center bg-stone-900/85 backdrop-blur-sm rounded-2xl"
+            >
+              <div className="text-center p-6 animate-slideUp">
+                <div className="text-5xl mb-3">🏆🥔🎉</div>
+                <h2 className="text-2xl font-bold text-yellow-300 mb-2">
+                  Мешок полон!
+                </h2>
+                <p className="text-white text-lg mb-1">
+                  Все {MAX_POTATOES} картофелин собраны!
+                </p>
+                <p className="text-amber-300 text-xl font-bold mb-1">
+                  Очки: {score}
+                </p>
+                {isNewHighScore && (
+                  <p className="text-yellow-400 text-sm font-bold mb-2">
+                    🏆 Новый рекорд!
+                  </p>
+                )}
+
+                <button
+                  onClick={restartGame}
+                  className="mt-4 px-6 py-3 bg-gradient-to-r from-green-500 to-emerald-600 text-white font-bold rounded-xl shadow-lg hover:scale-105 transition-all active:scale-95"
                 >
                   <RotateCcw className="w-5 h-5 inline-block mr-2" />
                   Играть снова
@@ -634,14 +947,14 @@ export default function App() {
         initial={{ y: 20, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
         transition={{ delay: 0.3 }}
-        className="mt-4 flex flex-col items-center gap-2"
+        className="mt-3 flex flex-col items-center gap-2"
       >
         {/* Action Buttons */}
         <div className="flex gap-3 mb-2">
           {gameState === "playing" && (
             <button
               onClick={togglePause}
-              className="p-3 bg-slate-700/80 rounded-xl text-white hover:bg-slate-600 transition-all active:scale-90 border border-slate-600/50"
+              className="p-3 bg-stone-700/80 rounded-xl text-white hover:bg-stone-600 transition-all active:scale-90 border border-amber-800/30"
               title="Пауза (Esc)"
             >
               <Pause className="w-5 h-5" />
@@ -650,7 +963,7 @@ export default function App() {
           {(gameState === "playing" || gameState === "paused") && (
             <button
               onClick={restartGame}
-              className="p-3 bg-slate-700/80 rounded-xl text-white hover:bg-slate-600 transition-all active:scale-90 border border-slate-600/50"
+              className="p-3 bg-stone-700/80 rounded-xl text-white hover:bg-stone-600 transition-all active:scale-90 border border-amber-800/30"
               title="Перезапуск"
             >
               <RotateCcw className="w-5 h-5" />
@@ -660,8 +973,8 @@ export default function App() {
             onClick={() => setShowSettings(!showSettings)}
             className={`p-3 rounded-xl text-white transition-all active:scale-90 border ${
               showSettings
-                ? "bg-blue-600/80 border-blue-500/50"
-                : "bg-slate-700/80 hover:bg-slate-600 border-slate-600/50"
+                ? "bg-amber-600/80 border-amber-500/50"
+                : "bg-stone-700/80 hover:bg-stone-600 border-amber-800/30"
             }`}
             title="Настройки"
           >
@@ -673,27 +986,39 @@ export default function App() {
         <div className="grid grid-cols-3 gap-1 md:hidden">
           <div />
           <button
-            onTouchStart={(e) => { e.preventDefault(); handleDirectionButton("UP"); }}
-            className="p-4 bg-slate-700/80 rounded-xl text-white active:bg-slate-500 transition-all active:scale-90 border border-slate-600/50 flex items-center justify-center"
+            onTouchStart={(e) => {
+              e.preventDefault();
+              handleDirectionButton("UP");
+            }}
+            className="p-4 bg-stone-700/80 rounded-xl text-white active:bg-stone-500 transition-all active:scale-90 border border-amber-800/30 flex items-center justify-center"
           >
             <ChevronUp className="w-6 h-6" />
           </button>
           <div />
           <button
-            onTouchStart={(e) => { e.preventDefault(); handleDirectionButton("LEFT"); }}
-            className="p-4 bg-slate-700/80 rounded-xl text-white active:bg-slate-500 transition-all active:scale-90 border border-slate-600/50 flex items-center justify-center"
+            onTouchStart={(e) => {
+              e.preventDefault();
+              handleDirectionButton("LEFT");
+            }}
+            className="p-4 bg-stone-700/80 rounded-xl text-white active:bg-stone-500 transition-all active:scale-90 border border-amber-800/30 flex items-center justify-center"
           >
             <ChevronLeft className="w-6 h-6" />
           </button>
           <button
-            onTouchStart={(e) => { e.preventDefault(); handleDirectionButton("DOWN"); }}
-            className="p-4 bg-slate-700/80 rounded-xl text-white active:bg-slate-500 transition-all active:scale-90 border border-slate-600/50 flex items-center justify-center"
+            onTouchStart={(e) => {
+              e.preventDefault();
+              handleDirectionButton("DOWN");
+            }}
+            className="p-4 bg-stone-700/80 rounded-xl text-white active:bg-stone-500 transition-all active:scale-90 border border-amber-800/30 flex items-center justify-center"
           >
             <ChevronDown className="w-6 h-6" />
           </button>
           <button
-            onTouchStart={(e) => { e.preventDefault(); handleDirectionButton("RIGHT"); }}
-            className="p-4 bg-slate-700/80 rounded-xl text-white active:bg-slate-500 transition-all active:scale-90 border border-slate-600/50 flex items-center justify-center"
+            onTouchStart={(e) => {
+              e.preventDefault();
+              handleDirectionButton("RIGHT");
+            }}
+            className="p-4 bg-stone-700/80 rounded-xl text-white active:bg-stone-500 transition-all active:scale-90 border border-amber-800/30 flex items-center justify-center"
           >
             <ChevronRight className="w-6 h-6" />
           </button>
@@ -707,12 +1032,16 @@ export default function App() {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 10 }}
-            className="mt-4 bg-slate-800/90 backdrop-blur-sm rounded-xl p-4 border border-slate-700/50 max-w-xs w-full"
+            className="mt-4 bg-stone-800/90 backdrop-blur-sm rounded-xl p-4 border border-amber-800/30 max-w-xs w-full"
           >
-            <h3 className="text-white font-bold mb-3 text-center">Настройки</h3>
+            <h3 className="text-white font-bold mb-3 text-center">
+              Настройки
+            </h3>
             <div className="space-y-3">
               <div>
-                <label className="text-slate-400 text-sm block mb-1">Сложность</label>
+                <label className="text-stone-400 text-sm block mb-1">
+                  Сложность
+                </label>
                 <div className="flex gap-2">
                   {(["easy", "medium", "hard"] as Difficulty[]).map((diff) => (
                     <button
@@ -721,7 +1050,7 @@ export default function App() {
                       className={`flex-1 px-3 py-2 rounded-lg font-medium text-sm transition-all ${
                         difficulty === diff
                           ? `bg-gradient-to-r ${DIFFICULTY_COLORS[diff]} text-white shadow-lg`
-                          : "bg-slate-700/50 text-slate-300 hover:bg-slate-600/50"
+                          : "bg-stone-700/50 text-stone-300 hover:bg-stone-600/50"
                       }`}
                     >
                       {DIFFICULTY_LABELS[diff]}
@@ -733,7 +1062,7 @@ export default function App() {
                 <button
                   onClick={() => {
                     setHighScoreState(0);
-                    setHighScore(0);
+                    setHighScoreStorage(0);
                   }}
                   className="text-red-400 text-sm hover:text-red-300 transition-colors"
                 >
@@ -750,7 +1079,7 @@ export default function App() {
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ delay: 0.5 }}
-        className="text-slate-600 text-xs mt-4 text-center hidden md:block"
+        className="text-stone-600 text-xs mt-3 text-center hidden md:block"
       >
         Управление: WASD / Стрелки | Пауза: Esc / P
       </motion.p>
